@@ -3,13 +3,17 @@
 
 param(
   [Parameter(Position = 0)]
-  [ValidateSet("M")]
+  [ValidateSet("M", "W")]
   [string]$Mode
 )
 
 $IP_KitchenOffice = "192.168.86.21"
-$IP_BedroomBath   = "192.168.86.250"
+$IP_BedroomBath   = "192.168.86.20"
 $IP_Deck          = "192.168.86.249"
+
+# WiiM Pro connected to the Grape Room Bose Cinemate RCA input
+$IP_GrapeRoomWiim   = "192.168.86.35"
+$Name_GrapeRoomWiim = "Grape Room Wiim"
 
 function Set-AUX3($IP) {
   $body = '<ContentItem source="AUX" sourceAccount="AUX3"></ContentItem>'
@@ -59,6 +63,39 @@ function ShowVolume($IP) {
   $cmd.volume.actualvolume
 }
 
+function Invoke-Wiim($IP, $Command) {
+  # WiiM uses a self-signed certificate, so use curl.exe -k instead of Invoke-WebRequest
+  $response = & curl.exe -sk -m 8 "https://${IP}/httpapi.asp?command=${Command}"
+  if ($LASTEXITCODE -ne 0) {
+    throw "no response from WiiM at $IP (curl exit code $LASTEXITCODE)"
+  }
+  return ($response -join "`n")
+}
+
+function Suspend-GrapeRoomWiim {
+  try {
+    # Confirm the device name in case DHCP has given this address to something else
+    $name = (Invoke-Wiim $IP_GrapeRoomWiim "getStatusEx" | ConvertFrom-Json).DeviceName
+    if ($name -ne $Name_GrapeRoomWiim) {
+      throw "device at $IP_GrapeRoomWiim is '$name', not '$Name_GrapeRoomWiim'; check its IP address"
+    }
+
+    $status = (Invoke-Wiim $IP_GrapeRoomWiim "getPlayerStatus" | ConvertFrom-Json).status
+    if ($status -in @("stop", "pause", "none")) {
+      Write-Host "$name is not playing (status: $status)."
+      return
+    }
+
+    $result = Invoke-Wiim $IP_GrapeRoomWiim "setPlayerCmd:pause"
+    if ($result.Trim() -ne "OK") {
+      throw "pause command returned '$result'"
+    }
+    Write-Host "$name paused."
+  } catch {
+    Write-Warning "Could not pause Grape Room WiiM: $($_.Exception.Message)"
+  }
+}
+
 function MonitorAUX3 {
   $amplifiers = @(
     [pscustomobject]@{ Description = "Kitchen/Office"; IP = $IP_KitchenOffice }
@@ -88,26 +125,30 @@ function MonitorAUX3 {
 $quit = $false
 if ($Mode -eq "M") {
   MonitorAUX3
+} elseif ($Mode -eq "W") {
+  Suspend-GrapeRoomWiim
 } else {
-  while (-not $quit) {
+  :mainMenu while (-not $quit) {
     Write-Host "`nSelect amplifier:"
     Write-Host "1. Kitchen/Office"
     Write-Host "2. Bedroom/Bath"
     Write-Host "3. Deck"
     Write-Host "M. Monitor all amplifiers and reselect AUX3"
+    Write-Host "W. Pause Grape Room WiiM"
     Write-Host "---------------------"
     Write-Host "0. Quit"
 
-    $choice = Read-Host "Enter amplifier number or M"
+    $choice = Read-Host "Enter amplifier number, M, or W"
     switch ($choice) {
       "0" { $quit = $true }
       "M" { MonitorAUX3; continue }
+      "W" { Suspend-GrapeRoomWiim; continue mainMenu }
       "1" { $IP = $IP_KitchenOffice; $amplifierDescription = "Kitchen/Office" }
       "2" { $IP = $IP_BedroomBath; $amplifierDescription = "Bedroom/Bath" }
       "3" { $IP = $IP_Deck; $amplifierDescription = "Deck" }
       default {
-        Write-Warning "Invalid selection: $choice. Enter 0, 1, 2, 3, or M."
-        continue
+        Write-Warning "Invalid selection: $choice. Enter 0, 1, 2, 3, M, or W."
+        continue mainMenu
       }
     }
 
