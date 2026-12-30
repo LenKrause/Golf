@@ -1,0 +1,24 @@
+# Store and check out all text files with LF line endings
+* text=auto eol=lf
+
+# Never convert these
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.avif binary
+*.jar binary
+*.jks binary
+*.zip binary
+*.gz binary
+*.bz2 binary
+*.gpg binary
+*.xlsx binary
+*.mp4 binary
+*.wav binary
+*.ttf binary
+*.p12 binary
+*.pfx binary
