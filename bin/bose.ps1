@@ -3,15 +3,19 @@
 
 param(
   [Parameter(Position = 0)]
-  [ValidateSet("M")]
+  [ValidateSet("M", "W")]
   [string]$Mode
 )
 
 $Amplifiers = @(
   [pscustomobject]@{ Location = "Kitchen/Office"; 'IP Address' = "192.168.86.21"; 'Input Source' = "AUX3" }
-  [pscustomobject]@{ Location = "Bedroom/Bath"; 'IP Address' = "192.168.86.250"; 'Input Source' = "AUX3" }
+  [pscustomobject]@{ Location = "Bedroom/Bath"; 'IP Address' = "192.168.86.20"; 'Input Source' = "AUX3" }
   [pscustomobject]@{ Location = "Deck"; 'IP Address' = "192.168.86.249"; 'Input Source' = "AUX3" }
 )
+
+# WiiM Pro connected to the Grape Room Bose Cinemate RCA input
+$IP_GrapeRoomWiim   = "192.168.86.35"
+$Name_GrapeRoomWiim = "Grape Room Wiim"
 
 function Test-ConnectionFailure($ErrorRecord) {
   $exception = $ErrorRecord.Exception
@@ -156,6 +160,39 @@ function ShowVolume($Amplifier) {
   }
   [xml]$cmd = $request.Response.Content
   $cmd.volume.actualvolume
+}
+
+function Invoke-Wiim($IP, $Command) {
+  # WiiM uses a self-signed certificate, so use curl.exe -k instead of Invoke-WebRequest
+  $response = & curl.exe -sk -m 8 "https://${IP}/httpapi.asp?command=${Command}"
+  if ($LASTEXITCODE -ne 0) {
+    throw "no response from WiiM at $IP (curl exit code $LASTEXITCODE)"
+  }
+  return ($response -join "`n")
+}
+
+function Suspend-GrapeRoomWiim {
+  try {
+    # Confirm the device name in case DHCP has given this address to something else
+    $name = (Invoke-Wiim $IP_GrapeRoomWiim "getStatusEx" | ConvertFrom-Json).DeviceName
+    if ($name -ne $Name_GrapeRoomWiim) {
+      throw "device at $IP_GrapeRoomWiim is '$name', not '$Name_GrapeRoomWiim'; check its IP address"
+    }
+
+    $status = (Invoke-Wiim $IP_GrapeRoomWiim "getPlayerStatus" | ConvertFrom-Json).status
+    if ($status -in @("stop", "pause", "none")) {
+      Write-Host "$name is not playing (status: $status)."
+      return
+    }
+
+    $result = Invoke-Wiim $IP_GrapeRoomWiim "setPlayerCmd:pause"
+    if ($result.Trim() -ne "OK") {
+      throw "pause command returned '$result'"
+    }
+    Write-Host "$name paused."
+  } catch {
+    Write-Warning "Could not pause Grape Room WiiM: $($_.Exception.Message)"
+  }
 }
 
 function MonitorInputSource {
@@ -389,27 +426,31 @@ function Find-Amplifiers {
 $quit = $false
 if ($Mode -eq "M") {
   MonitorInputSource
+} elseif ($Mode -eq "W") {
+  Suspend-GrapeRoomWiim
 } else {
-  while (-not $quit) {
+  :mainMenu while (-not $quit) {
     Write-Host "`nSelect amplifier:"
     for ($i = 0; $i -lt $Amplifiers.Count; $i++) {
       Write-Host "$($i + 1). $($Amplifiers[$i].Location)"
     }
     Write-Host "M. Monitor all amplifiers and restore configured input sources"
     Write-Host "S. Search local network for amplifiers"
+    Write-Host "W. Pause Grape Room WiiM"
     Write-Host "---------------------"
     Write-Host "0. Quit"
 
-    $choice = Read-Host "Enter amplifier number, M, or S"
+    $choice = Read-Host "Enter amplifier number, M, S, or W"
     switch ($choice) {
       "0" { $quit = $true }
       "M" { MonitorInputSource }
       "S" { Find-Amplifiers }
+      "W" { Suspend-GrapeRoomWiim; continue mainMenu }
       default {
         $selection = 0
         if (-not [int]::TryParse($choice, [ref]$selection) -or $selection -lt 1 -or $selection -gt $Amplifiers.Count) {
-          Write-Warning "Invalid selection: $choice. Enter a number from 1 to $($Amplifiers.Count), 0, M, or S."
-          continue
+          Write-Warning "Invalid selection: $choice. Enter a number from 1 to $($Amplifiers.Count), 0, M, S, or W."
+          continue mainMenu
         }
       }
     }
